@@ -34,6 +34,46 @@ The default API database URL is:
 postgres://brb:brb@127.0.0.1:5432/brb
 ```
 
+## Local Development
+
+The repo includes a root `justfile` as the local development command center.
+
+Install `just` with Homebrew:
+
+```sh
+brew install just
+```
+
+Or with Cargo:
+
+```sh
+cargo install just
+```
+
+Start Postgres, pgweb, and the API:
+
+```sh
+just dev
+```
+
+Useful commands:
+
+```sh
+just docker      # start Docker services
+just pgweb       # start pgweb
+just api         # run the Axum API
+just cli --help  # run the BRB CLI
+just verify      # fmt, check, clippy, test
+just stop        # stop Docker services
+```
+
+For automatic API restarts, install `cargo-watch` and run:
+
+```sh
+cargo install cargo-watch
+just dev-watch
+```
+
 ## API
 
 ```sh

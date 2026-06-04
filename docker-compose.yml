@@ -15,5 +15,14 @@ services:
       timeout: 5s
       retries: 10
 
+  pgweb:
+    image: sosedoff/pgweb
+    ports:
+      - "8081:8081"
+    environment:
+      PGWEB_DATABASE_URL: postgres://brb:brb@postgres:5432/brb?sslmode=disable
+    depends_on:
+      - postgres
+
 volumes:
   brb-postgres:
