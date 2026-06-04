@@ -3,7 +3,7 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use brb_db::DbPool;
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
@@ -64,6 +64,30 @@ struct MeResponse {
 }
 
 #[derive(Deserialize)]
+struct InitIosRequest {
+    bundle_id: String,
+    project_name: Option<String>,
+    app_name: Option<String>,
+    entitlement: Option<String>,
+    product_id: Option<String>,
+    apple_product_id: Option<String>,
+    webhook_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InitIosResponse {
+    status: &'static str,
+    billing_mode: &'static str,
+    bundle_id: String,
+    project_id: String,
+    app_id: String,
+    entitlement_id: String,
+    product_id: String,
+    offering_id: String,
+    next_steps: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct GithubTokenResponse {
     access_token: String,
 }
@@ -116,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/auth/github/callback", get(github_callback))
         .route("/auth/github/cli/complete", get(complete_github_cli_login))
         .route("/me", get(me))
+        .route("/setup/ios", post(setup_ios))
         .with_state(AppState {
             db,
             github,
@@ -208,17 +233,51 @@ async fn me(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<MeResponse>, ApiError> {
-    let token = bearer_token(&headers).ok_or(ApiError::Unauthorized)?;
-    let token = Uuid::parse_str(token).map_err(|_| ApiError::Unauthorized)?;
-
-    let customer = brb_db::customer_for_session(&state.db, token)
-        .await?
-        .ok_or(ApiError::Unauthorized)?;
+    let customer = authenticated_customer(&state.db, &headers).await?;
 
     Ok(Json(MeResponse {
         id: customer.id.to_string(),
         external_id: customer.external_id,
         email: customer.email,
+    }))
+}
+
+async fn setup_ios(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<InitIosRequest>,
+) -> Result<Json<InitIosResponse>, ApiError> {
+    let customer = authenticated_customer(&state.db, &headers).await?;
+    let _webhook_url = request.webhook_url;
+
+    let setup = brb_db::init_ios_setup(
+        &state.db,
+        brb_db::InitIosSetupInput {
+            customer_id: customer.id,
+            bundle_id: request.bundle_id,
+            project_name: request.project_name,
+            app_name: request.app_name,
+            entitlement: request.entitlement,
+            product_id: request.product_id,
+            apple_product_id: request.apple_product_id,
+        },
+    )
+    .await?;
+
+    Ok(Json(InitIosResponse {
+        status: "ready_for_mock_billing",
+        billing_mode: "mock",
+        bundle_id: setup.bundle_id,
+        project_id: setup.project_id.to_string(),
+        app_id: setup.app_id.to_string(),
+        entitlement_id: setup.entitlement_id.to_string(),
+        product_id: setup.product_id.to_string(),
+        offering_id: setup.offering_id.to_string(),
+        next_steps: vec![
+            "Mock billing is ready for SDK integration.".to_string(),
+            "Connect Apple when your App Store Connect app record and prerequisites are ready."
+                .to_string(),
+        ],
     }))
 }
 
@@ -287,6 +346,18 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
+}
+
+async fn authenticated_customer(
+    db: &brb_db::DbPool,
+    headers: &HeaderMap,
+) -> Result<brb_db::AuthCustomer, ApiError> {
+    let token = bearer_token(headers).ok_or(ApiError::Unauthorized)?;
+    let token = Uuid::parse_str(token).map_err(|_| ApiError::Unauthorized)?;
+
+    brb_db::customer_for_session(db, token)
+        .await?
+        .ok_or(ApiError::Unauthorized)
 }
 
 fn percent_encode(value: &str) -> String {
